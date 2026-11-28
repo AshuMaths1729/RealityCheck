@@ -149,7 +149,7 @@ def _checkpoint_complete(path: Path) -> bool:
 def watch(run_name: str = "smolvla_v1", hf_repo: str = "", final_step: int = 20000, poll_s: int = 120):
     """Rolling upload: push every new checkpoint of a run to hf_repo as a new commit, tagged by step.
 
-    The tags on hf_repo are the upload ledger, so a new repo gets the whole checkpoint history.
+    The tags on hf_repo are the upload ledger: steps at or below the newest tagged step are skipped.
     """
     import time
 
@@ -163,8 +163,10 @@ def watch(run_name: str = "smolvla_v1", hf_repo: str = "", final_step: int = 200
         VOL.reload()
         ckpt_dir = ROOT / "runs" / run_name / "checkpoints"
         steps = sorted(p.name for p in ckpt_dir.iterdir() if p.name.isdigit()) if ckpt_dir.exists() else []
+        latest = max((int(s) for s in done), default=-1)
         for step in steps:
-            if step in done or not _checkpoint_complete(ckpt_dir / step / "pretrained_model"):
+            # Each upload moves main; only newer steps go up so main never rolls back to older weights.
+            if int(step) <= latest or not _checkpoint_complete(ckpt_dir / step / "pretrained_model"):
                 continue
             time.sleep(30)  # let the trainer finish writing, then look again
             VOL.reload()
@@ -172,6 +174,7 @@ def watch(run_name: str = "smolvla_v1", hf_repo: str = "", final_step: int = 200
                 continue
             oid = _upload(_build_snapshot(run_name, step), hf_repo, run_name, step)
             done.add(step)
+            latest = int(step)
             print(f"uploaded step {step} -> {hf_repo}@{oid}", flush=True)
         if any(int(s) >= final_step for s in done):
             return

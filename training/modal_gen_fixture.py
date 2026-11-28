@@ -1,7 +1,7 @@
 """Fixture-task and variant demonstrations from the scripted fixture expert, plus the existing bolt_to_tray
 demos, as one LeRobot dataset.
 
-    modal run training/modal_gen_fixture.py::generate --public 600 --per-variant 40 --per-shard 10
+    modal run training/modal_gen_fixture.py::generate --public 600 --per-variant 40 --per-shard 20
     modal run training/modal_gen_fixture.py::build
 
 Same format as modal_gen_sim.py: three 640x360 views, 7-D state (gripper measured, 1.0 open) and absolute
@@ -15,7 +15,7 @@ from pathlib import Path
 
 import modal
 
-from modal_gen_sim import ENGINE, GRIPPER_SCALE, HERE, RAW as TRAY_RAW, VIEWS, VOL, _features, _jpeg, lerobot_image
+from modal_gen_sim import ENGINE, GRIPPER_SCALE, HERE, RAW as TRAY_RAW, VIEWS, VOL, _features, lerobot_image
 
 POLICY = Path(os.environ.get("RC_POLICY_DIR", HERE.parent.parent / "reality-check-policy"))
 ROOT = Path("/vol")
@@ -41,57 +41,32 @@ sim_image = (
     .add_local_file(HERE / "sim_variants.py", "/root/training/sim_variants.py")
     .add_local_file(POLICY / "policy" / "safety.py", "/root/training/safety.py")
     .add_local_file(HERE / "modal_gen_sim.py", "/root/training/modal_gen_sim.py")
+    .add_local_file(HERE / "gen_worker.py", "/root/training/gen_worker.py")
 )
 lerobot_image = lerobot_image.add_local_file(HERE / "modal_gen_sim.py", "/root/modal_gen_sim.py")
 app = modal.App("rc-sim-gen-v2")
 
 
-def _env(task_id):
-    from rc_engine.tasks import make_env
-    from rc_engine.tasks.tabletop import TabletopEnv
-    from sim_variants import all_variants
-
-    if task_id == PUBLIC:
-        return make_env(PUBLIC)
-    return TabletopEnv(next(t for t in all_variants() if t.task_id == task_id))
+WORKERS = 4  # episodes in parallel per GPU
 
 
-@app.function(image=sim_image, volumes={"/vol": VOL}, gpu="L4", cpu=4, memory=16384, timeout=6 * 3600, max_containers=40)
+@app.function(image=sim_image, volumes={"/vol": VOL}, gpu="L4", cpu=2 * WORKERS, memory=8192 * WORKERS,
+              timeout=6 * 3600, max_containers=8)  # the workspace allows 10 GPUs in total
 def gen_shard(task_id: str, seeds: list[int]) -> list[dict]:
-    import numpy as np
-    from fixture_expert import Expert
+    import multiprocessing as mp
+    from concurrent.futures import ProcessPoolExecutor, as_completed
 
-    env = _env(task_id)
-    expert = Expert(env)
+    from gen_worker import gen_one
+
     out = RAW / task_id
     out.mkdir(parents=True, exist_ok=True)
-    results = []
-    for seed in seeds:
-        path = out / f"seed_{seed:07d}.pkl"
-        if path.exists():
-            results.append({"task": task_id, "seed": seed, "success": True})
-            continue
-        rec: list[dict] = []
-        res, steps = expert.run(seed, record=rec)
-        ok = bool(res.success) and not env.protective_stop
-        results.append({"task": task_id, "seed": seed, "success": ok, "steps": steps, "error": expert.error,
-                        "stop": env.protective_stop})
-        if not ok:
-            continue
-        rec = rec[:steps]
-        ep = {
-            "task": task_id,
-            "seed": seed,
-            "instruction": env.episode.instruction,
-            "images": {v: [_jpeg(r["obs"].images[v]) for r in rec] for v in VIEWS},
-            "state": np.array([[*r["obs"].joint_pos, r["obs"].gripper] for r in rec], np.float32),
-            "velocity": np.array([r["obs"].joint_vel for r in rec], np.float32),
-            "action": np.array([[*r["target"], r["gripper"] * GRIPPER_SCALE] for r in rec], np.float32),
-        }
-        tmp = path.with_suffix(".tmp")
-        tmp.write_bytes(pickle.dumps(ep))
-        tmp.rename(path)
-        VOL.commit()
+    results = [{"task": task_id, "seed": s, "success": True} for s in seeds if (out / f"seed_{s:07d}.pkl").exists()]
+    todo = [s for s in seeds if not (out / f"seed_{s:07d}.pkl").exists()]
+    with ProcessPoolExecutor(WORKERS, mp_context=mp.get_context("spawn")) as pool:
+        futs = [pool.submit(gen_one, task_id, s, PUBLIC, str(out), VIEWS, GRIPPER_SCALE) for s in todo]
+        for f in as_completed(futs):
+            results.append(f.result())
+            VOL.commit()
     return results
 
 

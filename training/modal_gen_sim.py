@@ -110,7 +110,7 @@ def build(holdout: int = 50):
     features = {}
     for key in ("observation.state", "observation.velocity", "action", *(f"observation.images.{v}" for v in VIEWS)):
         f = info["features"][key]
-        features[key] = {"dtype": f["dtype"], "shape": f["shape"], "names": f["names"]}
+        features[key] = {"dtype": f["dtype"], "shape": tuple(f["shape"]), "names": f["names"]}
     files = sorted(RAW.glob("seed_*.pkl"))
     train_files, held = files[:-holdout], files[-holdout:]
     (RAW.parent / "bolt_to_tray_v1_holdout.json").write_text(json.dumps([f.name for f in held]))

@@ -149,8 +149,6 @@ def build(holdout: int = 50, n_parts: int = 20):
     VOL.reload()
     files = sorted(f.name for f in RAW.glob("seed_*.pkl"))
     train_files, held = files[:-holdout], files[-holdout:]
-    (RAW.parent / "bolt_to_tray_v1_holdout.json").write_text(json.dumps(held))
-    VOL.commit()
     chunks = [train_files[i::n_parts] for i in range(n_parts)]
     roots = [Path(r) for r in build_part.starmap(list(enumerate(chunks)))]
     VOL.reload()
@@ -160,5 +158,6 @@ def build(holdout: int = 50, n_parts: int = 20):
     recompute_stats(ds, relative_action=True, relative_exclude_joints=["gripper"], chunk_size=50, num_workers=8)
     shutil.rmtree(OUT, ignore_errors=True)
     shutil.copytree(tmp, OUT)
+    (RAW.parent / "bolt_to_tray_v1_holdout.json").write_text(json.dumps(held))
     print(f"{len(train_files)} episodes, {ds.meta.total_frames} frames; held out {len(held)}")
     VOL.commit()

@@ -100,11 +100,12 @@ def variant_ids() -> list[str]:
 @app.local_entrypoint()
 def generate(public: int = 500, per_variant: int = 30, per_shard: int = 3, only: str = ""):
     jobs = {PUBLIC: public, **{t: per_variant for t in variant_ids.remote()}}
+    blocks = {task_id: SEED0 + 10_000 * k for k, task_id in enumerate(jobs)}  # fixed per task, so reruns reuse demos
     if only:
         jobs = {k: v for k, v in jobs.items() if k in only.split(",")}
     shards = []
-    for k, (task_id, n) in enumerate(jobs.items()):
-        base = SEED0 + 10_000 * k
+    for task_id, n in jobs.items():
+        base = blocks[task_id]
         shards += [(task_id, list(range(base + i, base + min(i + per_shard, n)))) for i in range(0, n, per_shard)]
     stats: dict[str, list[int]] = {}
     for res in gen_shard.starmap(shards, return_exceptions=True):

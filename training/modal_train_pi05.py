@@ -80,8 +80,12 @@ def _local_base() -> str:
 
 @app.function(gpu=os.environ.get("RC_GPU", "B200"), volumes={"/vol": VOL}, timeout=12 * 3600, cpu=16, memory=131072)
 def train(run_name: str = "pi05_v1", steps: int = 10000, batch_size: int = 32, resume: bool = False,
-          init: str = "lerobot/pi05_base", dataset_root: str = str(DATA_ROOT), dataset_repo: str = DATASET,
+          init: str = "lerobot/pi05_base", dataset_root: str = "", dataset_repo: str = DATASET,
           save_freq: int = 2500):
+    if not dataset_root:
+        if dataset_repo != DATASET:
+            raise SystemExit("--dataset-root is required with a non-default --dataset-repo")
+        dataset_root = str(DATA_ROOT)
     out = ROOT / "runs" / run_name
     if init == "lerobot/pi05_base":
         init = _local_base()

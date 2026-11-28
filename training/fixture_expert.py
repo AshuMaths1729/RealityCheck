@@ -274,13 +274,14 @@ class Expert:
         self.move(np.array([self.tcp[0], self.tcp[1], max(above[2], CARRY_Z)]), r)
         self.move(np.array([above[0], above[1], max(above[2], CARRY_Z)]))
         self.move(above, hold=3)
-        # re-measure and correct the tip over the hole before going in
-        _, tip_off = self._bolt_in_hand(name)
-        ps, rs = self.site()
-        tip = ps + rs @ tip_off
-        err = np.array([seat.xy[0] - tip[0], seat.xy[1] - tip[1], 0.0])
-        above = self.tcp + err
-        self.move(above, hold=3)
+        for _ in range(2):  # the bolt slips in the grip while turning: re-measure, stand it upright over the bore
+            rph, tip_off = self._bolt_in_hand(name)
+            a = rph[:, 0]
+            b = np.array([0.0, 0.0, 1.0]) - a[2] * a
+            b /= np.linalg.norm(b)
+            r = np.column_stack([[0, 0, 1.0], u, np.cross([0, 0, 1.0], u)]) @ np.column_stack([a, b, np.cross(a, b)]).T
+            self.move(target_tip - r @ tip_off, r, hold=4)
+        above = self.tcp
         down = above - np.array([0, 0, 0.04 + INSERT_DEPTH])
         self.move(down, step=0.005, hold=3)
         self.release(15)

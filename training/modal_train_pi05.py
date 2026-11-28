@@ -80,7 +80,8 @@ def _local_base() -> str:
 
 @app.function(gpu=os.environ.get("RC_GPU", "B200"), volumes={"/vol": VOL}, timeout=12 * 3600, cpu=16, memory=131072)
 def train(run_name: str = "pi05_v1", steps: int = 10000, batch_size: int = 32, resume: bool = False,
-          init: str = "lerobot/pi05_base", dataset_root: str = str(DATA_ROOT)):
+          init: str = "lerobot/pi05_base", dataset_root: str = str(DATA_ROOT), dataset_repo: str = DATASET,
+          save_freq: int = 2500):
     out = ROOT / "runs" / run_name
     if init == "lerobot/pi05_base":
         init = _local_base()
@@ -106,13 +107,13 @@ def train(run_name: str = "pi05_v1", steps: int = 10000, batch_size: int = 32, r
             f"--policy.scheduler_decay_steps={steps}",
             "--policy.scheduler_decay_lr=2.5e-6",
             "--accelerator.mixed_precision=bf16",
-            f"--dataset.repo_id={DATASET}",
+            f"--dataset.repo_id={dataset_repo}",
             f"--dataset.root={dataset_root}",
             f"--rename_map={json.dumps(RENAME_MAP)}",
             f"--batch_size={batch_size}",
             "--num_workers=12",
             f"--steps={steps}",
-            "--save_freq=2500",
+            f"--save_freq={save_freq}",
             "--log_freq=50",
             f"--output_dir={out}",
             f"--job_name={run_name}",

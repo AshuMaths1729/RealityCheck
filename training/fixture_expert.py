@@ -282,7 +282,9 @@ class Expert:
             r = np.column_stack([[0, 0, 1.0], u, np.cross([0, 0, 1.0], u)]) @ np.column_stack([a, b, np.cross(a, b)]).T
             self.move(target_tip - r @ tip_off, r, hold=4)
         above = self.tcp
-        down = above - np.array([0, 0, 0.04 + INSERT_DEPTH])
+        length = self.env._parts[name].part.length
+        depth = min(0.035, max(INSERT_DEPTH, length - 0.018 - 0.0135 - 0.006))  # pads stay clear of the top face
+        down = above - np.array([0, 0, 0.04 + depth])
         self.move(down, step=0.005, hold=3)
         self.release(15)
         self.move(self.tcp + np.array([0, 0, 0.10]))

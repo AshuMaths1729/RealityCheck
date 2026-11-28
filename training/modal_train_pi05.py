@@ -66,7 +66,7 @@ def _local_base() -> str:
     """pi05_base with its tokenizer step pointed at the ungated PaliGemma tokenizer copy (the original repo is gated)."""
     from huggingface_hub import snapshot_download
 
-    if not (BASE_DIR / "config.json").exists():
+    if not (BASE_DIR / "model.safetensors").exists():
         snapshot_download("lerobot/pi05_base", local_dir=BASE_DIR)
     for f in BASE_DIR.glob("policy_*processor*.json"):
         cfg = json.loads(f.read_text())

@@ -4,7 +4,8 @@
     modal run training/modal_gen_sim.py::build
 
 The dataset matches w3joe/reality-check-dataset: the same three 640x360 views, 7-D state and absolute
-7-D joint-target actions, gripper on the dataset's scale (fully open = 0.8).
+7-D joint-target actions. Like the dataset, the measured gripper state is 1.0 when open and the gripper
+command tops out at 0.8.
 """
 import io
 import json
@@ -74,7 +75,7 @@ def gen_shard(seeds: list[int]) -> list[dict]:
             "seed": seed,
             "instruction": env.episode.instruction,
             "images": {v: [_jpeg(r["obs"].images[v]) for r in rec] for v in VIEWS},
-            "state": np.array([[*r["obs"].joint_pos, r["obs"].gripper * GRIPPER_SCALE] for r in rec], np.float32),
+            "state": np.array([[*r["obs"].joint_pos, r["obs"].gripper] for r in rec], np.float32),
             "velocity": np.array([r["obs"].joint_vel for r in rec], np.float32),
             "action": np.array([[*r["target"], r["gripper"] * GRIPPER_SCALE] for r in rec], np.float32),
         }

@@ -59,6 +59,23 @@ def prep():
     VOL.commit()
 
 
+@app.function(volumes={"/vol": VOL}, timeout=3 * 3600, cpu=16, memory=65536,
+              secrets=[modal.Secret.from_name("hf-sim-data")])
+def prep_extra(dataset_repo: str, name: str):
+    """Local copy of another LeRobot v3 dataset under /vol/datasets/NAME with relative-action stats (HF_TOKEN from hf-sim-data)."""
+    from huggingface_hub import snapshot_download
+    from lerobot.datasets import LeRobotDataset, recompute_stats
+
+    root = ROOT / "datasets" / name
+    if not (root / "meta" / "info.json").exists():
+        snapshot_download(dataset_repo, repo_type="dataset", local_dir=root)
+    ds = LeRobotDataset(dataset_repo, root=root)
+    recompute_stats(ds, relative_action=True, relative_exclude_joints=["gripper"], chunk_size=CHUNK, num_workers=8)
+    print(ds.meta.total_episodes, "episodes", ds.meta.total_frames, "frames")
+    print(json.dumps(json.loads((root / "meta" / "stats.json").read_text())["action"], indent=None)[:1500])
+    VOL.commit()
+
+
 BASE_DIR = ROOT / "models" / "pi05_base"
 
 

@@ -1,6 +1,6 @@
 # What's in the image
 
-Last updated: 2026-11-27
+Last updated: 2026-11-28
 
 What the judged policy image (NVIDIA RTX PRO 6000, amd64, Python 3.12.3, CUDA 13) gives your policy, and the rules it runs under. When a failed run matches one of the KSI entries below, your submission page links to it (not for failures during the hidden tasks). IDs are stable and never reused.
 
@@ -69,6 +69,11 @@ uses in your submitted model repository and load it from `/weights`; do not rely
 
 - Symptom: the arm moves slower than the deltas you send; your results count "joint step over 0.05 rad".
 - Workaround: send at most 0.05 rad per joint per step (1 rad/s), or chunks of smaller steps. The real arm's driver applies the same clamp, so a policy that relies on bigger steps moves differently there ([action boundary](RULES.md#action-boundary)).
+
+## KSI-031 - A repetition ends early with `protective_stop`
+
+- Symptom: a repetition stops before 60 s, unsuccessful, `end_reason: "protective_stop"`.
+- Workaround: a joint left the safety box, J1 or J3 left its range, or the flange went over 0.6 m/s, as the real arm would stop. `/step` `info.protective_stop.limit` says which; keep the motion inside the [safety limits](SAFETY.md).
 
 ## KSI-023 - Sim data from before 28 Nov is from the old cell
 

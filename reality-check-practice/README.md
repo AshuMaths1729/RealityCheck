@@ -44,7 +44,7 @@ See [the image package list](contestants/KNOWN-ISSUES.md#packages) and the
 ## Where to find details
 
 Read in this order: [event at a glance](contestants/README.md), [rules, scoring and limits](contestants/RULES.md),
-[policy API](docs/api.md), [practice and local setup](contestants/PRACTICE.md),
+[safety limits](contestants/SAFETY.md), [policy API](docs/api.md), [practice and local setup](contestants/PRACTICE.md),
 [submission, weights and errors](contestants/SUBMIT.md), [image packages and known issues](contestants/KNOWN-ISSUES.md).
 
 If you use a coding agent, point it at [`AGENTS.md`](AGENTS.md).

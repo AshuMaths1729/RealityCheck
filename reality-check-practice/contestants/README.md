@@ -8,7 +8,7 @@ Judging runs your code in the published policy image on an NVIDIA RTX PRO 6000 (
 
 ## Start here
 
-1. Read the [rules](RULES.md) and the [policy API](../docs/api.md).
+1. Read the [rules](RULES.md), the [safety limits](SAFETY.md) and the [policy API](../docs/api.md).
 2. Copy the starter template ([`starter/`](../starter)) and run `python3 scripts/selftest.py`.
 3. Practice on the public tasks in the judged image: [PRACTICE.md](PRACTICE.md).
 4. Package code and weights and submit: [SUBMIT.md](SUBMIT.md).

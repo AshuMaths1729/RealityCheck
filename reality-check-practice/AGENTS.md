@@ -12,6 +12,7 @@ participant bundle (`reality-check-practice/`). Paths below are relative to it.
 | `README.md` | A short guide to getting started |
 | `contestants/README.md` | The event at a glance |
 | `contestants/RULES.md` | Approach, scoring, tasks, limits |
+| `contestants/SAFETY.md` | The real arm's safety limits: what ends a repetition as a protective stop |
 | `docs/api.md` | The policy HTTP contract: observations, actions, timing |
 | `contestants/SUBMIT.md` | How to package code and weights so the judged run loads them |
 | `starter/README.md` | The template the team's policy repository starts from |

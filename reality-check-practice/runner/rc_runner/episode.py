@@ -93,7 +93,7 @@ class EpisodeResult:
     # Why a *completed* repetition ended early, for the team. Not a failure: it never changes scoring.
     # "act_budget_exceeded": the policy's /act time used up the per-repetition budget (scenario clock).
     # "step_limit": the repetition ran its full simulated-time cap (default 60 simulated seconds).
-    # "protective_stop": the engine (RC_SAFETY_STOP=enforce) ended it: a UR12e safety limit was exceeded.
+    # "protective_stop": the engine ended it: a UR12e safety limit was exceeded (contestants/SAFETY.md).
     end_reason: str | None = None
     team_detail: str | None = field(default=None, repr=False)  # team-safe one-liner from the PolicyFailure
     failure_reason: str | None = field(default=None, repr=False)  # error-surfacing reason (not in summary())
@@ -740,7 +740,7 @@ def run_episode(
             _capture_metrics(result, last_payload)
         if (done and not result.success and last_payload is not None
                 and isinstance((last_payload.get("info") or {}).get("protective_stop"), dict)):
-            result.end_reason = PROTECTIVE_STOP  # engine enforced its safety stop (RC_SAFETY_STOP=enforce)
+            result.end_reason = PROTECTIVE_STOP  # engine enforced a safety stop
             _end(PROTECTIVE_STOP)
         else:
             _end("success" if result.success else "failed")

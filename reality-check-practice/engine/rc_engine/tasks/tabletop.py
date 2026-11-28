@@ -47,6 +47,8 @@ import numpy as np
 from ..arm_limits import (
     JOINT_STEP_CLAMP,
     SAFETY_LIMITS,
+    SAFETY_PLANES,
+    SafetyBox,
     SafetyMeter,
     SpeedScaler,
     over_limit,
@@ -63,7 +65,6 @@ from ..embodiment import (
     HOME_Q,
     PHYSICS_DT,
     SERVOJ_LOOKAHEAD,
-    TOOL_MOUNT_YAW,
     robot_spec,
 )
 from ..env import StepResult, hash_state
@@ -184,12 +185,15 @@ def _shifted(p: tuple[float, ...]) -> tuple[float, ...]:
     return (p[0] + LAYOUT_SHIFT[0], p[1] + LAYOUT_SHIFT[1], *p[2:])
 
 
-# Spawn pads must keep a part on the table, inside comfortable reach and off the fixture.
-SPAWN_X = (0.40 + LAYOUT_SHIFT[0], 1.05 + LAYOUT_SHIFT[0])
-SPAWN_Y = (-0.42 + LAYOUT_SHIFT[1], 0.42 + LAYOUT_SHIFT[1])
+# Spawn pads must keep a part on the table, inside comfortable reach and off the fixture, and inside the safety
+# box's front and right planes (arm_limits.SAFETY_PLANES): a top-down grasp puts the flange over the part, so
+# every part stays graspable without a joint leaving the box.
+SPAWN_X = (0.40 + LAYOUT_SHIFT[0], SAFETY_PLANES["front"][1])
+SPAWN_Y = (max(SAFETY_PLANES["right"][1], -0.42 + LAYOUT_SHIFT[1]), 0.42 + LAYOUT_SHIFT[1])
 SPAWN_REACH = 1.05
 _SPAWN_FIXTURE_CLEARANCE = 0.015
-# Clutter lands on the parts' side of the fixture (-y), where both side cameras see it.
+# Clutter lands on the parts' side of the fixture (-y), where both side cameras see it; `_free` keeps it
+# inside SPAWN_X / SPAWN_Y.
 CLUTTER_REGION = ((0.42 + LAYOUT_SHIFT[0], 1.02 + LAYOUT_SHIFT[0]), (-0.42 + LAYOUT_SHIFT[1], -0.02 + LAYOUT_SHIFT[1]))
 _ID = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 HIDDEN_WIRE_IDS = ("1", "2", "3", "4")  # the unseen tasks' ids on the wire, unique across mounted packs
@@ -777,8 +781,8 @@ def _material(spec: mujoco.MjSpec, name: str, texture: str, *, specular: float, 
 WORK_FOCUS = _shifted((0.74, 0.0, 0.04))  # between the fixture and the spawn pads
 ORBIT_EYE = _shifted((1.55, -0.55, 0.72))
 ORBIT_TARGET = _shifted((0.76, 0.02, 0.08))
-# Simulator-only capture pose. The mounted wrist looks down on the fixture from about 0.61 m.
-GOAL_ARM_Q = (-0.5729, -1.8367, 1.9775, -1.9350, -1.1251, 1.8863 - TOOL_MOUNT_YAW)
+# The goal pictures' arm pose: HOME, as the real-arm final photographs its goal with the arm at its start pose.
+GOAL_ARM_Q = HOME_Q
 
 
 def _quat_z(deg: float) -> list[float]:
@@ -1217,6 +1221,7 @@ class TabletopEnv:
         # Opt-in protective stop on the same measurement (arm_limits.safety_stop_mode; raises on a bad value).
         self.enforce_safety_stop = safety_stop_mode() == "enforce"
         self.protective_stop: dict | None = None
+        self._box = SafetyBox(m)
         self._home_points: np.ndarray | None = None  # home_keepout, on first use
         self.seats: dict[str, Seat] = task.seats
         self.fixture_pose: FixturePose = NOMINAL_POSE
@@ -1769,6 +1774,7 @@ class TabletopEnv:
             mujoco.mj_step(self.model, data)
             if live:
                 samples += self._safety.measure(data)
+                self._check_box(data)
         if live:
             means = dict(zip(SAFETY_LIMITS, (float(v) for v in samples / SUBSTEPS)))
             for key, value in means.items():
@@ -1777,6 +1783,10 @@ class TabletopEnv:
             if self.enforce_safety_stop and self.protective_stop is None and (over := over_limit(means)):
                 self.protective_stop = {"limit": over[0], "value": round(over[1], 1), "step": self.step_count + 1}
         return q_cmd
+
+    def _check_box(self, data: mujoco.MjData) -> None:
+        if self.protective_stop is None and (out := self._box.check(data)):
+            self.protective_stop = {"limit": out[0], "value": round(out[1], 3), "step": self.step_count + 1}
 
     def _home(self) -> None:
         d = self.data
@@ -2157,6 +2167,7 @@ class TabletopEnv:
         grip = self.grip_closed_ctrl + action.gripper * (self.grip_open_ctrl - self.grip_closed_ctrl)
         self.q_cmd = self._drive(d, self.target, self.q_cmd, qd_des, grip)
         self._refresh_scene_kinematics()
+        self._check_box(d)
         self.step_count += 1
         obs = self._obs()
         for i, goal in enumerate(self.task.goals):
@@ -2174,7 +2185,7 @@ class TabletopEnv:
         result.limits = {"speed_scaled": {"tcp_speed": int(tcp_over), "elbow_speed": int(elbow_over),
                                           "joint_clamp": int(clamped)},
                          "safety_peaks": dict(self.safety_peaks)}
-        if self.protective_stop is not None:  # enforced safety stop: the episode ends here, unsuccessful
+        if self.protective_stop is not None:  # protective stop: the episode ends here, unsuccessful
             result.done = True
             result.limits["protective_stop"] = dict(self.protective_stop)
         return result
@@ -2217,11 +2228,7 @@ class TabletopEnv:
         self._free_cam.elevation = -float(np.clip(elevation, 8.0, 80.0))
 
     def _goal_metadata(self, seed: int | None) -> dict:
-        pose = list(GOAL_ARM_Q)
-        # Clear the projected fingertip from the stacked parts in the wrist image.
-        if any(goal.on for goal in self.task_def.scenes[self.variant].goals):
-            pose[5] -= 0.4
-        return {"seed": seed, "variant": self.variant, "wrist_joint_pos": pose}
+        return {"seed": seed, "variant": self.variant, "wrist_joint_pos": list(GOAL_ARM_Q)}
 
     def _stage_goals(self, goal_set: GoalSet, data: mujoco.MjData, seed: int | None, *, eager: bool) -> None:
         # Put the wrist at its exact recorded capture pose after settling the parts.

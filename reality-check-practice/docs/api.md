@@ -153,9 +153,10 @@ in the same notice. TCP force (150 N), momentum (25 kg·m/s) and mechanical powe
 (300 W) are measured, never enforced or scored. When a public repetition exceeds
 one of these thresholds, the result includes a notice based on the UR12e's
 default (Normal) safety limits
-([RULES](../contestants/RULES.md#action-boundary)). Acceleration and Cartesian
-workspace limits are not enforced, and none of this is a real robot safety
-system.
+([RULES](../contestants/RULES.md#action-boundary)). The real arm's safety limits
+(a box on the joint origins, J1 and J3 ranges, 0.6 m/s at the flange) end the
+repetition as a protective stop: [SAFETY](../contestants/SAFETY.md).
+Acceleration is not limited.
 For a malformed response, including an incorrect body or header echo, the
 runner applies one zero-delta step with the previous gripper target. It
 discards every element of an invalid chunk. The result page counts held steps.
@@ -241,24 +242,49 @@ Six tasks (two public, four hidden), each run four times from unpublished starts
 for every team and submission: 24 repetitions inside a 90-minute (5400 s) run deadline. A repetition
 ends on success, when its 90 s `/act` budget runs out, or after 60 simulated seconds
 (`step_limit_seconds`, 1,200 control steps; `end_reason: "step_limit"`, not a failure, scored on the
-state reached). The opt-in protective stop (`RC_SAFETY_STOP=enforce`, off in judged runs unless
-organizers announce it) ends a repetition on the first 50 ms step over a UR12e force, momentum or power
-limit (`end_reason: "protective_stop"`, scored on the state reached). The speed bonus counts control
+state reached). A protective stop ends a repetition on the first 50 ms step outside the real arm's
+[safety limits](../contestants/SAFETY.md) (`end_reason: "protective_stop"`, scored on the state reached;
+`/step` `info.protective_stop` names the `limit`). The speed bonus counts control
 steps, not `/act` time. Rules, scoring and the scene variation: [RULES](../contestants/RULES.md). A
 submission accepted before the cutoff counts even if judging finishes after it. Known issues in the
 judged image: [KNOWN-ISSUES](../contestants/KNOWN-ISSUES.md).
 
 ## Leaderboard ranks
 
-`GET /api/leaderboard` returns `[{"rank", "score"}]` and `GET /api/rank` returns
+`GET /api/leaderboard` returns `[{"rank", "team_name", "score"}]` and `GET /api/rank` returns
 `{"rank", "score", "position"}` for the caller's team (`null`s when unranked; `position` is the
 0-based index of the team's own row in `/api/leaderboard`). One ranking for all teams, by each team's
 best score, rounded half up to 2 decimals ([leaderboard](../contestants/RULES.md#leaderboard)).
 
-- Rows with the same rank are listed in a stable order; team names are not in the payload.
+- Each row carries the team's name. Rows with the same rank are listed in a stable order (by name).
+  Team names need not be unique, so match your own row by `position`, not by name.
 - A submission the organizers excluded from the leaderboard never counts; the team's next best
   scored run takes its place. That submission's `GET /api/submissions/{id}` then carries
   `leaderboard_exclusion: {"category", "label", "text"}`.
+- Re-scoring ([rules](../contestants/RULES.md#re-scoring)): a submission re-run on the current simulator
+  counts with its current-simulator result instead of its old score; once organizers count
+  current-simulator results only, a submission without one no longer counts.
+
+### `rescore` on a submission
+
+Every `GET /api/submissions[/{id}]` row carries `rescore`: `null`, or the submission's latest re-run on
+the current simulator. Re-runs never appear as rows of their own (their ids answer 404) and are never charged.
+
+```json
+{"state": "scored", "score_total": 81.5, "public_task_scores": {"bolt_to_tray": 90.0},
+ "hidden_task_scores": {"1": 73.0}, "failure": null, "completed_at": "2026-11-29T10:00:00.000Z",
+ "text": "Re-scored on the current simulator"}
+```
+
+- `state`: `queued`, `building`, `running`, `scored` or `failed`. `text`: "Re-scoring on the current
+  simulator" (pending), "Re-scored on the current simulator" or "Re-score could not run: <explanation>".
+- Scores follow the same rules as `score_total`, `public_task_scores` and `hidden_task_scores` below.
+- `failure` (when `failed`): `stage`, `code`, `reason`, `title`, `explanation`, `detail`, `at`, with the same
+  hidden-phase stripping as `failure`; no `charged`/`retryable` (re-runs are never charged).
+- `GET /api/submissions/{id}/score` answers with the counted values: once the submission has a
+  current-simulator result, that result, with `rescored: true` (else `rescored: false`).
+- `GET /api/submissions/{id}/log` (and the `log` pointer) serve the latest finished re-run's log once
+  there is one.
 
 ## Model checks at submit and at run time
 
@@ -281,7 +307,7 @@ pins and score. Public tasks always run before hidden tasks; apart from
 | Field | When | Content |
 |---|---|---|
 | `failure` | `failed` | `stage`, `code`, `reason`, `title`, `explanation`, `detail`, `charged`, `retryable` (resubmit now; equals `!charged`), `next_steps[]`, `docs[{label, url}]`, `log`, `at`, and `known_issue` when matched. For `stage: "hidden_evaluation"`, `reason` and `detail` are `null`, `known_issue` is absent and the explanation is the general one for the code. |
-| `evaluation_summary` | `scored`, `failed` | `public`: one row per public repetition (`task`, `repetition`, `success`, `steps`, `end_reason`, `failure_code`, `actions_clamped`, `score`, `quality`, `quality_limit`). `score` is the repetition's points (2 decimals, every repetition including failed ones; `null` in rows from older runners); `quality` is the finish precision 0..1 and `quality_limit` the measurement that limited it, both for successful repetitions only (else `null`). `hidden`: `abnormal_endings`, true if any hidden repetition ended because the policy crashed, timed out or returned an error, and (DEC-6) `ended_early`: `{policy_crashed, policy_timeout, policy_error, act_budget_exceeded}` counts summed over every hidden task and repetition (closed keys, always all present; absent in summaries from older runners). No task, repetition, step, message or timing. `notes`: act-budget, step-limit and clamping counts over public repetitions only; `notes.clamped` = `{episodes, of, steps_of, limits}` where `steps_of` is the applied steps of the public repetitions and `limits` is `{limit: {joint: steps}}` with `limit` in `step_increment` (any joint), `joint_limit` (any joint but `elbow`), `elbow_range` (`elbow`), `gripper_range` (`gripper`), `tcp_speed` (`tcp`) and `elbow_speed` (`elbow`; steps the simulator scaled to 1.5 m/s); joints `shoulder_pan, shoulder_lift, elbow, wrist_1, wrist_2, wrist_3`. `notes.safety_stop` (only when it happened) = `{of, tcp_force, momentum, power}`: public repetitions whose peak went over 150 N, 25 kg·m/s and 300 W, the UR12e's default safety limits (they would trigger a safety stop on the real arm; not scored, and enforced only by the opt-in protective stop). `notes.protective_stop` (only with that stop, when it ended a public repetition) = `{count, of}`; the run notice is then one `safety_stop` notice saying how many repetitions the simulator ended. `end_reason` is one of `done, act_budget_exceeded, step_limit, protective_stop, policy_error, infra_error, incomplete`. `resources` (public phase only; absent from older runners): `load_seconds` (container start to `/readyz` ready, one per policy start before the hidden tasks, at most 16), `memory_peak_gib` (combined CPU + GPU peak measured by the memory watchdog up to the first hidden `/act`, 0.1 GiB) and `act_ms` `{calls, p50, p95}` over the public repetitions' `/act` calls; `null` when not measured. |
+| `evaluation_summary` | `scored`, `failed` | `public`: one row per public repetition (`task`, `repetition`, `success`, `steps`, `end_reason`, `failure_code`, `actions_clamped`, `score`, `quality`, `quality_limit`). `score` is the repetition's points (2 decimals, every repetition including failed ones; `null` in rows from older runners); `quality` is the finish precision 0..1 and `quality_limit` the measurement that limited it, both for successful repetitions only (else `null`). `hidden`: `abnormal_endings`, true if any hidden repetition ended because the policy crashed, timed out or returned an error, and (DEC-6) `ended_early`: `{policy_crashed, policy_timeout, policy_error, act_budget_exceeded}` counts summed over every hidden task and repetition (closed keys, always all present; absent in summaries from older runners). No task, repetition, step, message or timing. `notes`: act-budget, step-limit and clamping counts over public repetitions only; `notes.clamped` = `{episodes, of, steps_of, limits}` where `steps_of` is the applied steps of the public repetitions and `limits` is `{limit: {joint: steps}}` with `limit` in `step_increment` (any joint), `joint_limit` (any joint but `elbow`), `elbow_range` (`elbow`), `gripper_range` (`gripper`), `tcp_speed` (`tcp`) and `elbow_speed` (`elbow`; steps the simulator scaled to 1.5 m/s); joints `shoulder_pan, shoulder_lift, elbow, wrist_1, wrist_2, wrist_3`. `notes.safety_stop` (only when it happened) = `{of, tcp_force, momentum, power}`: public repetitions whose peak went over 150 N, 25 kg·m/s and 300 W, the UR12e's default safety limits (they would trigger a safety stop on the real arm; not scored, and enforced only by the opt-in protective stop). `notes.protective_stop` (only when a [protective stop](../contestants/SAFETY.md) ended a public repetition) = `{count, of}`; the run notice is then one `safety_stop` notice saying how many repetitions the simulator ended. `end_reason` is one of `done, act_budget_exceeded, step_limit, protective_stop, policy_error, infra_error, incomplete`. `resources` (public phase only; absent from older runners): `load_seconds` (container start to `/readyz` ready, one per policy start before the hidden tasks, at most 16), `memory_peak_gib` (combined CPU + GPU peak measured by the memory watchdog up to the first hidden `/act`, 0.1 GiB) and `act_ms` `{calls, p50, p95}` over the public repetitions' `/act` calls; `null` when not measured. |
 | `score_total`, `public_task_scores`, `hidden_task_scores` | `scored` | `public_task_scores` is `{public task id: score}` (public task ids only); `hidden_task_scores` is `{anonymous hidden id: score}` with the ids sent to the policy (`"1"` to `"4"`), each the mean of that task's four repetitions ([evaluation privacy](../contestants/RULES.md#leaderboard)). A judged run (hidden tasks scored) rounds all three half up to the leaderboard's two decimals; a public-only run keeps the exact total and public task scores and has `hidden_task_scores` `{}`. Same values as `/score` `total`, `public_tasks` and `hidden_tasks` (`display.public_tasks` and `display.hidden_tasks` are formatted like `display.score_text`); `null` before. Scores from older runners carry no hidden task scores. |
 | `progress` | `building`, `running` | `phase`, `phase_started_at`, and in the public part `load` (`container_start`, `readyz`, `error_code`) and `public` (`done`, `total`, `episodes`). During `hidden_evaluation` only `phase` and `phase_started_at`. |
 | `run_started_at`, `deadline_at`, `load_deadline_s` | `building`, `running` | Run start, total run deadline, load deadline per policy start in seconds. |

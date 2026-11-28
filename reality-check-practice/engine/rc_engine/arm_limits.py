@@ -20,15 +20,22 @@ The numbers are the UR12e's published joint speeds and its default (Normal) safe
   needs all of it). Same samples, same averaging, same thresholds: no second force check. Off by default
   (RC_SAFETY_STOP unset or "measure"), so default and judged runs measure only. `/readyz` `build.safety_stop`
   records the mode.
+- Safety configuration of the real arm (`SafetyBox`, always on; contestants/SAFETY.md): every UR joint origin
+  (`BOX_BODIES`; not the gripper) inside `SAFETY_PLANES` in the base frame, J1 and J3 inside `JOINT_RANGES`, and
+  the flange (`SPEED_BODIES`) at most `STOP_SPEED` (instantaneous linear speed). Checked every physics substep;
+  the first control step with a violation is simulated in full and ends the episode as a protective stop with
+  `limit` "plane:<name>" (value: the joint origin's base-frame coordinate, m), "joint:J1" / "joint:J3" (degrees)
+  or "speed:tcp" (m/s). No step is scaled to keep the flange under it: a policy must limit its own speed.
 """
 from __future__ import annotations
 
+import math
 import os
 
 import mujoco
 import numpy as np
 
-from .embodiment import ARM_JOINTS, GRIPPER_PREFIX, GRIPPERFRAME
+from .embodiment import ARM_JOINTS, GRIPPER_PREFIX, GRIPPERFRAME, HOME_Q
 from .schema import ELBOW_SPEED_LIMIT, TCP_SPEED_LIMIT
 ELBOW_BODY = "forearm_link"  # its origin is the elbow joint
 JOINT_STEP_CLAMP = 0.05  # rad per control step, every joint (the real arm's driver)
@@ -38,6 +45,16 @@ POWER_LIMIT = 300.0  # W
 SAFETY_LIMITS = {"tcp_force_n": TCP_FORCE_LIMIT, "momentum_kg_m_s": MOMENTUM_LIMIT, "power_w": POWER_LIMIT}
 SAFETY_STOP_ENV = "RC_SAFETY_STOP"
 SAFETY_STOP_MODES = ("measure", "enforce")
+# name -> (base-frame axis, bound m, +1 for a lower bound / -1 for an upper bound). No top plane.
+SAFETY_PLANES = {"bottom": (2, -0.20, 1), "left": (1, 0.45, -1), "right": (1, -0.60, 1),
+                 "back": (0, -0.50, 1), "front": (0, 0.95, -1)}
+BOX_BODIES = ("shoulder_link", "upper_arm_link", "forearm_link", "wrist_1_link", "wrist_2_link", "wrist_3_link",
+              "tool0")
+J1_RANGE = (HOME_Q[0] - math.radians(90.0), HOME_Q[0] + math.radians(90.0))
+J3_RANGE = (math.radians(-160.0), math.radians(-30.0))
+JOINT_RANGES = {"J1": (0, J1_RANGE), "J3": (2, J3_RANGE)}
+SPEED_BODIES = ("tool0",)  # the flange: the point the arm's tool speed limit applies to
+STOP_SPEED = 0.6  # m/s
 
 
 def safety_stop_mode() -> str:
@@ -57,6 +74,60 @@ def over_limit(means: dict[str, float]) -> tuple[str, float] | None:
         if value > limit:
             return key, value
     return None
+
+
+def joint_violation(q) -> tuple[str, float] | None:
+    """("joint:J1" | "joint:J3", degrees) of the first arm joint outside its JOINT_RANGES, else None."""
+    for name, (i, (lo, hi)) in JOINT_RANGES.items():
+        if not lo <= q[i] <= hi:
+            return f"joint:{name}", math.degrees(float(q[i]))
+    return None
+
+
+def box_margin(points: np.ndarray, planes: dict = SAFETY_PLANES) -> float:
+    """Smallest distance (m) of base-frame points (rows) inside `planes`; negative when one is outside."""
+    return min(float((sign * (points[:, axis] - bound)).min()) for axis, bound, sign in planes.values())
+
+
+def plane_violation(points: np.ndarray) -> tuple[str, float] | None:
+    """("plane:<name>", coordinate) of the first SAFETY_PLANES plane a base-frame point (rows) is outside."""
+    for name, (axis, bound, sign) in SAFETY_PLANES.items():
+        v = points[:, axis]
+        worst = float(v.min() if sign > 0 else v.max())
+        if sign * (worst - bound) < 0:
+            return f"plane:{name}", worst
+    return None
+
+
+class SafetyBox:
+    """The always-on safety box and J1/J3 limits of one model (see the module docstring)."""
+
+    def __init__(self, model: mujoco.MjModel) -> None:
+        self.model = model
+        self.qadr = np.array([model.jnt_qposadr[model.joint(j).id] for j in ARM_JOINTS])
+        self.bodies = np.array([model.body(b).id for b in BOX_BODIES])
+        self.speed_bodies = [model.body(b).id for b in SPEED_BODIES]
+        self.base = model.body("base_link").id
+        self._v = np.zeros(6)
+
+    def points(self, data: mujoco.MjData) -> np.ndarray:
+        """The joint origins in the base frame (from `data`'s last kinematics)."""
+        return data.xpos[self.bodies] - data.xpos[self.base]
+
+    def speed(self, data: mujoco.MjData) -> float:
+        """Fastest linear speed (m/s) of the SPEED_BODIES origins (from `data`'s last velocity pass)."""
+        top = 0.0
+        for body in self.speed_bodies:
+            mujoco.mj_objectVelocity(self.model, data, mujoco.mjtObj.mjOBJ_BODY, body, self._v, 0)
+            top = max(top, float(np.linalg.norm(self._v[3:])))
+        return top
+
+    def check(self, data: mujoco.MjData) -> tuple[str, float] | None:
+        """The first violation of `data`: joint positions, then joint origins and flange speed."""
+        if out := joint_violation(data.qpos[self.qadr]) or plane_violation(self.points(data)):
+            return out
+        speed = self.speed(data)
+        return ("speed:tcp", speed) if speed > STOP_SPEED else None
 
 
 class SpeedScaler:

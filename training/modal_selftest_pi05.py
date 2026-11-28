@@ -6,14 +6,13 @@ from pathlib import Path
 
 import modal
 
-POLICY = Path(__file__).resolve().parents[2] / "reality-check-policy"
+POLICY = Path(__file__).resolve().parents[2] / "reality-check-policy" if modal.is_local() else Path("/root/policy")
 image = (
     modal.Image.debian_slim(python_version="3.12")
     .apt_install("git", "ffmpeg")
     .pip_install("lerobot[pi]==0.7.0", "huggingface_hub")
-    .env({"HF_HOME": "/tmp/hf"})
-    .add_local_dir(POLICY, "/root/policy", ignore=["**/__pycache__", ".git"], copy=True)
-    .run_commands("pip install -e /root/policy/rc_sdk")
+    .env({"HF_HOME": "/tmp/hf", "PYTHONPATH": "/root/policy:/root/policy/rc_sdk"})
+    .add_local_dir(POLICY, "/root/policy", ignore=["**/__pycache__", ".git"])
 )
 app = modal.App("rc-pi05-selftest")
 

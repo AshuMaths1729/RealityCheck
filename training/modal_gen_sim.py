@@ -4,7 +4,8 @@
     modal run training/modal_gen_sim.py::build
 
 The dataset matches w3joe/reality-check-dataset: the same three 640x360 views, 7-D state and absolute
-7-D joint-target actions, gripper on the dataset's scale (fully open = 0.8).
+7-D joint-target actions. Like the dataset, the measured gripper state is 1.0 when open and the gripper
+command tops out at 0.8.
 """
 import io
 import json
@@ -74,7 +75,7 @@ def gen_shard(seeds: list[int]) -> list[dict]:
             "seed": seed,
             "instruction": env.episode.instruction,
             "images": {v: [_jpeg(r["obs"].images[v]) for r in rec] for v in VIEWS},
-            "state": np.array([[*r["obs"].joint_pos, r["obs"].gripper * GRIPPER_SCALE] for r in rec], np.float32),
+            "state": np.array([[*r["obs"].joint_pos, r["obs"].gripper] for r in rec], np.float32),
             "velocity": np.array([r["obs"].joint_vel for r in rec], np.float32),
             "action": np.array([[*r["target"], r["gripper"] * GRIPPER_SCALE] for r in rec], np.float32),
         }
@@ -98,27 +99,31 @@ def generate(n_shards: int = 100, per_shard: int = 12):
         print(f"{ok}/{total} successful", flush=True)
 
 
-@app.function(image=lerobot_image, volumes={"/vol": VOL}, cpu=16, memory=65536, timeout=8 * 3600)
-def build(holdout: int = 50):
-    """Every successful episode except the last `holdout` (kept for offline evaluation) into one LeRobot dataset."""
-    import numpy as np
-    from PIL import Image
-    from lerobot.datasets import LeRobotDataset, recompute_stats
+PARTS = ROOT / "datasets" / "rc_sim_expert_v1_parts"
 
-    VOL.reload()
+
+def _features() -> dict:
     info = json.loads((REAL / "meta" / "info.json").read_text())
-    features = {}
+    feats = {}
     for key in ("observation.state", "observation.velocity", "action", *(f"observation.images.{v}" for v in VIEWS)):
         f = info["features"][key]
-        features[key] = {"dtype": f["dtype"], "shape": tuple(f["shape"]), "names": f["names"]}
-    files = sorted(RAW.glob("seed_*.pkl"))
-    train_files, held = files[:-holdout], files[-holdout:]
-    (RAW.parent / "bolt_to_tray_v1_holdout.json").write_text(json.dumps([f.name for f in held]))
-    shutil.rmtree(OUT, ignore_errors=True)
-    ds = LeRobotDataset.create(REPO_ID, fps=20, features=features, root=OUT, robot_type=info["robot_type"],
-                               image_writer_threads=16)
-    for n, f in enumerate(train_files):
-        ep = pickle.loads(f.read_bytes())
+        feats[key] = {"dtype": f["dtype"], "shape": tuple(f["shape"]), "names": f["names"]}
+    return feats
+
+
+@app.function(image=lerobot_image, volumes={"/vol": VOL}, cpu=16, memory=65536, timeout=4 * 3600)
+def build_part(part: int, names: list[str]):
+    """Episodes `names` into their own LeRobot dataset (built on local disk, then copied to the volume)."""
+    import numpy as np
+    from PIL import Image
+    from lerobot.datasets import LeRobotDataset
+
+    VOL.reload()
+    tmp = Path(f"/tmp/part_{part:03d}")
+    ds = LeRobotDataset.create(f"{REPO_ID}-part{part:03d}", fps=20, features=_features(), root=tmp,
+                               robot_type="ur12e_robotiq_2f140", image_writer_threads=16)
+    for name in names:
+        ep = pickle.loads((RAW / name).read_bytes())
         for t in range(len(ep["state"])):
             frame = {"observation.state": ep["state"][t], "observation.velocity": ep["velocity"][t],
                      "action": ep["action"][t], "task": ep["instruction"]}
@@ -126,10 +131,33 @@ def build(holdout: int = 50):
                 frame[f"observation.images.{v}"] = np.asarray(Image.open(io.BytesIO(ep["images"][v][t])).convert("RGB"))
             ds.add_frame(frame)
         ds.save_episode()
-        if n % 50 == 0:
-            print(f"episode {n}/{len(train_files)}", flush=True)
     ds.finalize()
-    ds = LeRobotDataset(REPO_ID, root=OUT)
+    dst = PARTS / tmp.name
+    shutil.rmtree(dst, ignore_errors=True)
+    shutil.copytree(tmp, dst)
+    VOL.commit()
+    print(f"part {part}: {len(names)} episodes", flush=True)
+    return str(dst)
+
+
+@app.function(image=lerobot_image, volumes={"/vol": VOL}, cpu=16, memory=65536, timeout=8 * 3600)
+def build(holdout: int = 50, n_parts: int = 20):
+    """Every successful episode except the last `holdout` (kept for offline evaluation) into one LeRobot dataset."""
+    from lerobot.datasets import LeRobotDataset, recompute_stats
+    from lerobot.datasets.aggregate import aggregate_datasets
+
+    VOL.reload()
+    files = sorted(f.name for f in RAW.glob("seed_*.pkl"))
+    train_files, held = files[:-holdout], files[-holdout:]
+    chunks = [train_files[i::n_parts] for i in range(n_parts)]
+    roots = [Path(r) for r in build_part.starmap(list(enumerate(chunks)))]
+    VOL.reload()
+    tmp = Path("/tmp/agg")
+    aggregate_datasets([f"{REPO_ID}-part{i:03d}" for i in range(n_parts)], REPO_ID, roots=roots, aggr_root=tmp)
+    ds = LeRobotDataset(REPO_ID, root=tmp)
     recompute_stats(ds, relative_action=True, relative_exclude_joints=["gripper"], chunk_size=50, num_workers=8)
+    shutil.rmtree(OUT, ignore_errors=True)
+    shutil.copytree(tmp, OUT)
+    (RAW.parent / "bolt_to_tray_v1_holdout.json").write_text(json.dumps(held))
     print(f"{len(train_files)} episodes, {ds.meta.total_frames} frames; held out {len(held)}")
     VOL.commit()

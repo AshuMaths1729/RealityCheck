@@ -117,8 +117,9 @@ def train(run_name: str = "pi05_v1", steps: int = 10000, batch_size: int = 32, r
             f"--output_dir={out}",
             f"--job_name={run_name}",
         ]
-        if out.exists():
-            shutil.rmtree(out)
+        if (out / "checkpoints").exists():
+            raise SystemExit(f"{out} already has checkpoints: pass --resume or use a new --run-name")
+        shutil.rmtree(out, ignore_errors=True)
     print(" ".join(cmd), flush=True)
     proc = subprocess.Popen(cmd)
     while proc.poll() is None:

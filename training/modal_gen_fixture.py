@@ -164,7 +164,8 @@ def build(holdout_frac: float = 0.04, n_parts: int = 40, tray_episodes: int = 11
         k = max(1, int(len(files) * holdout_frac)) if len(files) > 4 else 0
         train += files[:len(files) - k]
         held[d.name] = [Path(f).name for f in files[len(files) - k:]]
-    tray = sorted(str(f) for f in TRAY_RAW.glob("seed_*.pkl"))[:tray_episodes]  # v1 kept its last 50 out
+    tray_held = set(json.loads((TRAY_RAW.parent / "bolt_to_tray_v1_holdout.json").read_text()))
+    tray = sorted(str(f) for f in TRAY_RAW.glob("seed_*.pkl") if f.name not in tray_held)[:tray_episodes]
     train += tray
     random.Random(0).shuffle(train)
     chunks = [train[i::n_parts] for i in range(n_parts)]

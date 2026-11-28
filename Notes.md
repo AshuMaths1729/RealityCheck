@@ -84,7 +84,54 @@
 
 ---
 
-## 6. Useful Local Commands
+## 6. Devin + Modal + Hugging Face Weights Workflow
+
+We use **Devin** for most Modal GPU jobs and Hugging Face model operations (pulling base checkpoints, post-training/exporting on Modal, and uploading final weights to HF).
+
+### Hugging Face Repository Rules (Mandatory for Judging)
+- **Public & ungated:** Must be your team's own **public, ungated** Hugging Face model repo (gated repos are rejected even if you have access).
+- **Single self-contained repo:** Put **everything** your policy loads into that one repo—model weights, `config.json`, tokenizers, processors, and any base/auxiliary models in subfolders (e.g., `/weights/base`, `/weights/policy`). Do not rely on image caches or hub IDs (`HF_HUB_OFFLINE=1` during judging).
+- **Rewrite internal hub IDs:** Any config field that points to a hub ID (e.g. `vlm_model_name`, `base_model_name_or_path` in `adapter_config.json`) must be updated to point to the local `/weights/...` path.
+- **LoRA / QLoRA:** Upload the **merged** BF16/FP16 model, or place both base + adapter in subfolders and load both by `/weights/...` path.
+- **Allowed formats:** `safetensors` recommended (`.pt`/`.pth`/`.bin`/`.ckpt` allowed; `torch.load` defaults to `weights_only=True`). **Rejected:** archives (`.zip`, `.tar`, `.gz`, `.7z`), TensorRT engines (`.engine`, `.plan`, `.trt`), compiled GPU code (`.ptx`, `.cubin`, `.fatbin`), native binaries (`.so`, `.dll`).
+- **Size & download budget:** **≤ 100 GiB** per snapshot. Every judged run downloads the pinned commit fresh and download time counts toward the **90-minute** run deadline—publish an **inference-only branch/revision** (strip optimizer states, training logs, and `.cache/`) to keep downloads fast.
+- **Keep pinned commits intact:** Keep the repo public/ungated and never delete or force-push/rewrite the submitted commit SHA until results are final (`weights_unavailable` is a charged failure).
+- **Licences:** Only re-upload models whose licence permits public redistribution (e.g., Apache-2.0, MIT, OpenMDW-1.1) and keep their licence/attribution files alongside the weights.
+
+### Upload & Verification Commands (Devin / Modal / Local)
+
+```sh
+# 1. Authenticate (use HF write token; on Modal pass HF_TOKEN as a Modal Secret)
+pip install -U huggingface_hub
+hf auth login
+
+# 2. Upload inference-only directory to your public HF model repo
+hf upload <your-org>/<your-model> <OUT_DIR> .
+
+# 3. Verify the exact pinned revision locally / in practice before submitting
+hf download <your-org>/<your-model> --revision <COMMIT_SHA_OR_BRANCH> --local-dir /tmp/snapshot
+python3 scripts/selftest.py --weights /tmp/snapshot
+runner/.venv/bin/python -m practice run \
+  --repo /path/to/policy \
+  --model https://huggingface.co/<your-org>/<your-model> \
+  --revision <COMMIT_SHA_OR_BRANCH>
+```
+
+### Multi-Model Layout Example (`/weights`)
+```text
+<your-org>/<your-model>/
+├── base_model/           # loaded from /weights/base_model
+├── policy/               # loaded from /weights/policy
+└── LICENSE               # original model licence(s)
+```
+In policy code, always resolve via:
+```python
+WEIGHTS = Path(os.environ.get("RC_WEIGHTS_DIR") or "/weights")
+```
+
+---
+
+## 7. Useful Local Commands
 
 ```sh
 # 1. Start MuJoCo engine natively on macOS (port 8090)

@@ -50,7 +50,7 @@ app = modal.App("rc-sim-gen-v2")
 WORKERS = 4  # episodes in parallel per GPU
 
 
-@app.function(image=sim_image, volumes={"/vol": VOL}, gpu="L4", cpu=2 * WORKERS, memory=8192 * WORKERS,
+@app.function(image=sim_image, volumes={"/vol": VOL}, gpu=["L4", "A10G", "L40S", "T4"], cpu=2 * WORKERS, memory=8192 * WORKERS,
               timeout=6 * 3600, max_containers=8)  # the workspace allows 10 GPUs in total
 def gen_shard(task_id: str, seeds: list[int]) -> list[dict]:
     import multiprocessing as mp

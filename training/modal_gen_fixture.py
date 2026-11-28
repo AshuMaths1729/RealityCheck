@@ -51,7 +51,7 @@ def _env(task_id):
     return TabletopEnv(next(t for t in all_variants() if t.task_id == task_id))
 
 
-@app.function(image=sim_image, volumes={"/vol": VOL}, cpu=4, memory=8192, timeout=6 * 3600, max_containers=120)
+@app.function(image=sim_image, volumes={"/vol": VOL}, cpu=4, memory=8192, timeout=6 * 3600, max_containers=230)
 def gen_shard(task_id: str, seeds: list[int]) -> list[dict]:
     import numpy as np
     from fixture_expert import Expert

@@ -46,6 +46,8 @@ def practice(hf_repo: str, revision: str = "main", seeds: str = "0-3", tasks: st
             cwd="/root/bundle/runner", capture_output=True, text=True)
         print(out.stderr[-6000:])
         print(out.stdout)
+        if out.returncode:
+            raise SystemExit(f"practice runner exited with {out.returncode}")
     finally:
         policy.terminate()
         engine.terminate()

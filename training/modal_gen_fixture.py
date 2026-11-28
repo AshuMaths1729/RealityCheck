@@ -131,8 +131,9 @@ def build_part(part: int, paths: list[str]):
 
 
 @app.function(image=lerobot_image, volumes={"/vol": VOL}, cpu=16, memory=65536, timeout=8 * 3600)
-def build(holdout_frac: float = 0.04, n_parts: int = 40, tray_episodes: int = 1100):
-    """New demos (minus a per-task holdout) plus `tray_episodes` of the v1 bolt_to_tray demos, in one dataset."""
+def build(holdout_frac: float = 0.04, n_parts: int = 80, tray_episodes: int = 1100, tray_repeat: int = 2):
+    """New demos (minus a per-task holdout) plus `tray_episodes` v1 bolt_to_tray demos, each `tray_repeat` times
+    (they are ~4x shorter than fixture demos, so this keeps bolt_to_tray at about a fifth of the frames)."""
     import random
 
     from lerobot.datasets import LeRobotDataset, recompute_stats
@@ -147,7 +148,7 @@ def build(holdout_frac: float = 0.04, n_parts: int = 40, tray_episodes: int = 11
         held[d.name] = [Path(f).name for f in files[len(files) - k:]]
     tray_held = set(json.loads((TRAY_RAW.parent / "bolt_to_tray_v1_holdout.json").read_text()))
     tray = sorted(str(f) for f in TRAY_RAW.glob("seed_*.pkl") if f.name not in tray_held)[:tray_episodes]
-    train += tray
+    train += tray * tray_repeat
     random.Random(0).shuffle(train)
     chunks = [train[i::n_parts] for i in range(n_parts)]
     roots = [Path(r) for r in build_part.starmap(list(enumerate(chunks)))]

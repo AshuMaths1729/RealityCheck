@@ -2,14 +2,17 @@
 
     modal run training/modal_practice_pi05.py --hf-repo USER/reality-check-pi05 --revision TAG [--seeds 0-3]
 
+RC_POLICY_DIR picks another policy checkout (default ../reality-check-policy).
+
 Like `rc_runner.practice` against servers you start yourself, this skips the judged image, mounts and checks.
 """
+import os
 from pathlib import Path
 
 import modal
 
 HERE = Path(__file__).resolve().parents[1] if modal.is_local() else Path("/root")
-POLICY = HERE.parent / "reality-check-policy" if modal.is_local() else Path("/root/policy")
+POLICY = Path(os.environ.get("RC_POLICY_DIR", HERE.parent / "reality-check-policy")) if modal.is_local() else Path("/root/policy")
 BUNDLE = HERE / "reality-check-practice" if modal.is_local() else Path("/root/bundle")
 image = (
     modal.Image.debian_slim(python_version="3.12")

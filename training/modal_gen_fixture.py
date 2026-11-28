@@ -1,7 +1,7 @@
 """Fixture-task and variant demonstrations from the scripted fixture expert, plus the existing bolt_to_tray
 demos, as one LeRobot dataset.
 
-    modal run training/modal_gen_fixture.py::generate --public 500 --per-variant 30
+    modal run training/modal_gen_fixture.py::generate --public 600 --per-variant 40 --per-shard 10
     modal run training/modal_gen_fixture.py::build
 
 Same format as modal_gen_sim.py: three 640x360 views, 7-D state (gripper measured, 1.0 open) and absolute
@@ -26,11 +26,16 @@ REPO_ID = "ashuMaths/rc-sim-expert-v2"  # local dataset id; not pushed
 SEED0 = 200_000  # clear of the practice seeds and of the v1 demos
 PUBLIC = "bolt_and_nut_to_fixture"
 
+NVIDIA_EGL = '{"file_format_version": "1.0.0", "ICD": {"library_path": "libEGL_nvidia.so.0"}}'
+# EGL on the NVIDIA driver: ~0.02 s per rendered step on an L4, about 40x faster than Mesa on CPU
 sim_image = (
     modal.Image.debian_slim(python_version="3.12")
-    .apt_install("libegl1", "libegl-mesa0", "libgl1-mesa-dri", "libgles2", "libglvnd0")
+    .apt_install("libegl1", "libglvnd0", "libgles2")
     .pip_install("mujoco==4.0.1", "numpy==2.4.6", "pillow==13.0.0")
-    .env({"MUJOCO_GL": "egl", "PYTHONPATH": "/root/engine:/root/training"})
+    .run_commands("mkdir -p /usr/share/glvnd/egl_vendor.d",
+                  f"echo '{NVIDIA_EGL}' > /usr/share/glvnd/egl_vendor.d/10_nvidia.json")
+    .env({"MUJOCO_GL": "egl", "PYTHONPATH": "/root/engine:/root/training",
+          "__EGL_VENDOR_LIBRARY_FILENAMES": "/usr/share/glvnd/egl_vendor.d/10_nvidia.json"})
     .add_local_dir(ENGINE / "rc_engine", "/root/engine/rc_engine", ignore=["**/__pycache__"])
     .add_local_file(HERE / "fixture_expert.py", "/root/training/fixture_expert.py")
     .add_local_file(HERE / "sim_variants.py", "/root/training/sim_variants.py")
@@ -51,7 +56,7 @@ def _env(task_id):
     return TabletopEnv(next(t for t in all_variants() if t.task_id == task_id))
 
 
-@app.function(image=sim_image, volumes={"/vol": VOL}, cpu=4, memory=8192, timeout=6 * 3600, max_containers=230)
+@app.function(image=sim_image, volumes={"/vol": VOL}, gpu="L4", cpu=4, memory=16384, timeout=6 * 3600, max_containers=40)
 def gen_shard(task_id: str, seeds: list[int]) -> list[dict]:
     import numpy as np
     from fixture_expert import Expert

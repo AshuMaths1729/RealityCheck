@@ -123,25 +123,55 @@ def export(run_name: str = "smolvla_v1", hf_repo: str = "", checkpoint: str = "l
         print("uploaded", _upload(dst, hf_repo, run_name, step), flush=True)
 
 
+REQUIRED_FILES = (
+    "config.json",
+    "model.safetensors",
+    "policy_preprocessor.json",
+    "policy_postprocessor.json",
+)
+
+
+def _checkpoint_complete(path: Path) -> bool:
+    """LeRobot writes the processors after the weights; require every processor and its state files."""
+    if not all((path / f).exists() for f in REQUIRED_FILES):
+        return False
+    for name in ("policy_preprocessor.json", "policy_postprocessor.json"):
+        try:
+            steps = json.loads((path / name).read_text()).get("steps", [])
+        except json.JSONDecodeError:
+            return False
+        if any(st.get("state_file") and not (path / st["state_file"]).exists() for st in steps):
+            return False
+    return True
+
+
 @app.function(volumes={"/vol": VOL}, timeout=24 * 3600, secrets=HF_SECRETS)
 def watch(run_name: str = "smolvla_v1", hf_repo: str = "", final_step: int = 20000, poll_s: int = 120):
-    """Rolling upload: push every new checkpoint of a run to hf_repo as a new commit, tagged by step."""
+    """Rolling upload: push every new checkpoint of a run to hf_repo as a new commit, tagged by step.
+
+    The tags on hf_repo are the upload ledger, so a new repo gets the whole checkpoint history.
+    """
     import time
 
-    done_file = ROOT / "runs" / run_name / "uploaded.json"
+    from huggingface_hub import HfApi
+
+    api = HfApi(token=os.environ["HF_TOKEN"])
+    api.create_repo(hf_repo, repo_type="model", private=False, exist_ok=True)
+    prefix = f"{run_name}-step-"
     while True:
+        done = {t.name[len(prefix):] for t in api.list_repo_refs(hf_repo).tags if t.name.startswith(prefix)}
         VOL.reload()
-        done = set(json.loads(done_file.read_text())) if done_file.exists() else set()
         ckpt_dir = ROOT / "runs" / run_name / "checkpoints"
         steps = sorted(p.name for p in ckpt_dir.iterdir() if p.name.isdigit()) if ckpt_dir.exists() else []
         for step in steps:
-            if step in done or not (ckpt_dir / step / "pretrained_model" / "model.safetensors").exists():
+            if step in done or not _checkpoint_complete(ckpt_dir / step / "pretrained_model"):
                 continue
-            time.sleep(30)  # let the trainer finish writing the checkpoint
+            time.sleep(30)  # let the trainer finish writing, then look again
+            VOL.reload()
+            if not _checkpoint_complete(ckpt_dir / step / "pretrained_model"):
+                continue
             oid = _upload(_build_snapshot(run_name, step), hf_repo, run_name, step)
             done.add(step)
-            done_file.write_text(json.dumps(sorted(done)))
-            VOL.commit()
             print(f"uploaded step {step} -> {hf_repo}@{oid}", flush=True)
         if any(int(s) >= final_step for s in done):
             return

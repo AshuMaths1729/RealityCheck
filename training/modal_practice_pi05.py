@@ -45,7 +45,7 @@ def practice(hf_repo: str, revision: str = "main", seeds: str = "0-3", tasks: st
              "--policy", "http://127.0.0.1:8080", "--tasks", tasks, "--seeds", seeds, "--judged", "--ready-timeout", "1800"],
             cwd="/root/bundle/runner", capture_output=True, text=True)
         print(out.stderr[-6000:])
-        print(out.stdout[-6000:])
+        print(out.stdout)
     finally:
         policy.terminate()
         engine.terminate()

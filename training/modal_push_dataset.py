@@ -18,7 +18,7 @@ def push(src: str, repo: str, private: bool = True):
 
     api = HfApi()
     api.create_repo(repo, repo_type="dataset", private=private, exist_ok=True)
-    api.upload_large_folder(repo_id=repo, repo_type="dataset", folder_path=f"/vol/{src}", num_workers=16)
+    api.upload_folder(repo_id=repo, repo_type="dataset", folder_path=f"/vol/{src}")
     print(f"https://huggingface.co/datasets/{repo}", api.dataset_info(repo).sha)
 
 

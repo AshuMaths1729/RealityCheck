@@ -41,6 +41,8 @@ def practice(hf_repo: str, revision: str = "main", seeds: str = "0-3", tasks: st
 
     if journal:  # the runner restarts episode numbering: start from an empty directory
         import shutil
+        if "/" in journal or journal in (".", ".."):
+            raise SystemExit(f"--journal must be a plain directory name, got {journal!r}")
         shutil.rmtree(f"/vol/journals/{journal}", ignore_errors=True)
     snap = snapshot_download(hf_repo, revision=revision)
     engine_env = dict(os.environ, RC_ENGINE_HOST="127.0.0.1", RC_ENGINE_PORT="8090", RC_EMBODIMENT="ur12e_robotiq_2f140",

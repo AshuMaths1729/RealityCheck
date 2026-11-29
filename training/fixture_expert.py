@@ -2,7 +2,8 @@
 
 Privileged part and fixture poses + IK, on the current public engine. Every goal is pick -> measure the
 part in the hand -> place, so the place pose follows the grasp actually made. Parts that start standing
-or on edge are knocked flat first.
+or on edge are knocked flat first. With `miss`, the first bolt is stood beside its bore on purpose and then
+picked up again and inserted: recovery demos for the state a policy most often leaves it in.
 
     PYTHONPATH=reality-check-practice/engine MUJOCO_GL=egl python training/fixture_expert.py --task bolt_and_nut_to_fixture --seeds 0-9
 """
@@ -251,12 +252,16 @@ class Expert:
 
     def place_hole(self, name, seat):
         """Turn the held bolt head-up with the tool horizontal, pointing away from the base, and drop it in."""
+        miss, self.miss = self.miss, 0.0
         rph, tip_off = self._bolt_in_hand(name)
         a = rph[:, 0]  # head direction in the site frame
         b = np.array([0.0, 0.0, 1.0]) - a[2] * a  # the approach, square to the bolt axis
         b /= np.linalg.norm(b)
         local = np.column_stack([a, b, np.cross(a, b)])
         target_tip = np.array([seat.xy[0], seat.xy[1], seat.top_z + 0.04])
+        if miss:
+            ang, d = self.rng.uniform(0, 2 * math.pi), self.rng.uniform(0.4, 1.0) * miss
+            target_tip[:2] += d * np.array([math.cos(ang), math.sin(ang)])
         best = None
         for deg in TOOL_HEADINGS:  # the tool's horizontal heading; pointing toward +x leaves the safety box
             u = np.array([math.cos(math.radians(deg)), math.sin(math.radians(deg)), 0.0])
@@ -284,12 +289,15 @@ class Expert:
         above = self.tcp
         length = self.env._parts[name].part.length
         depth = min(0.035, max(INSERT_DEPTH, length - 0.018 - 0.0135 - 0.006))  # pads stay clear of the top face
-        down = above - np.array([0, 0, 0.04 + depth])
+        down = above - np.array([0, 0, 0.037 if miss else 0.04 + depth])  # a miss stands the tip on the block top
         self.move(down, step=0.005, hold=3)
         self.release(15)
         self.move(self.tcp + np.array([0, 0, 0.10]))
         self.move(self.tcp - 0.10 * u * np.array([1, 1, 0]))
         self.lift(rot=self.top_down(0.0))
+        if miss:
+            self.wait(SETTLE_STEPS)
+            raise Failed("missed the bore on purpose")
 
     def _bolt_in_hand(self, name):
         rph, _ = self.in_hand(name)
@@ -329,9 +337,11 @@ class Expert:
             return i if i >= 0 else 999
         return sorted(goals, key=first_mention)
 
-    def run(self, seed, record=None, max_steps=1200, options=None):
+    def run(self, seed, record=None, max_steps=1200, options=None, miss=0.0):
+        """miss > 0: stand the first bolt up to `miss` m beside its bore, then recover (see the module docstring)."""
         env = self.env
         self.record, self.max_steps, self.steps, self.res = record, max_steps, 0, None
+        self.rng, self.miss = np.random.default_rng(seed), miss
         self.obs = env.reset(seed, options)
         self.tcp, self.rot = self.site()
         self.r0 = self.rot.copy()
@@ -384,6 +394,7 @@ if __name__ == "__main__":
     ap.add_argument("--task", default="bolt_and_nut_to_fixture")
     ap.add_argument("--seeds", default="0-9")
     ap.add_argument("--render", action="store_true")
+    ap.add_argument("--miss", type=float, default=0.0)
     args = ap.parse_args()
     lo, _, hi = args.seeds.partition("-")
     seeds = range(int(lo), int(hi or lo) + 1)
@@ -392,7 +403,7 @@ if __name__ == "__main__":
     ex = Expert(env)
     ok = 0
     for seed in seeds:
-        res, steps = ex.run(seed)
+        res, steps = ex.run(seed, max_steps=1600 if args.miss else 1200, miss=args.miss)
         ev = env.last_eval
         ok += bool(res.success)
         stop = env.protective_stop

@@ -26,10 +26,13 @@ image = (
     .add_local_dir(POLICY, "/root/policy", ignore=["**/__pycache__", ".git"])
 )
 app = modal.App("rc-pi05-practice")
+VOL = modal.Volume.from_name("rc-train")
 
 
-@app.function(image=image, gpu="L40S", timeout=4 * 3600, cpu=8, memory=65536)
-def practice(hf_repo: str, revision: str = "main", seeds: str = "0-3", tasks: str = "bolt_to_tray,bolt_and_nut_to_fixture"):
+@app.function(image=image, gpu="L40S", timeout=4 * 3600, cpu=8, memory=65536, volumes={"/vol": VOL})
+def practice(hf_repo: str, revision: str = "main", seeds: str = "0-3", tasks: str = "bolt_to_tray,bolt_and_nut_to_fixture",
+             journal: str = ""):
+    """journal: write the runner's episode journals (with camera frames) to /vol/journals/<journal>."""
     import os
     import subprocess
     import sys
@@ -45,12 +48,15 @@ def practice(hf_repo: str, revision: str = "main", seeds: str = "0-3", tasks: st
     try:
         out = subprocess.run(
             ["/root/bundle/runner/.venv/bin/python", "-m", "rc_runner.practice", "--engine", "http://127.0.0.1:8090",
-             "--policy", "http://127.0.0.1:8080", "--tasks", tasks, "--seeds", seeds, "--judged", "--ready-timeout", "1800"],
+             "--policy", "http://127.0.0.1:8080", "--tasks", tasks, "--seeds", seeds, "--judged", "--ready-timeout", "1800",
+             *(["--journal-dir", f"/vol/journals/{journal}"] if journal else [])],
             cwd="/root/bundle/runner", capture_output=True, text=True)
         print(out.stderr[-6000:])
         print(out.stdout)
         if out.returncode:
             raise SystemExit(f"practice runner exited with {out.returncode}")
     finally:
+        if journal:
+            VOL.commit()
         policy.terminate()
         engine.terminate()

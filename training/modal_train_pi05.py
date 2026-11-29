@@ -110,7 +110,7 @@ def train(run_name: str = "pi05_v1", steps: int = 0, batch_size: int = 32, resum
         # --steps extends a finished run; the LR schedule is stretched to the new end. Without it the saved target stays.
         cmd = ["lerobot-train", f"--config_path={out}/checkpoints/last/pretrained_model/train_config.json", "--resume=true"]
         if steps:
-            cmd += [f"--steps={steps}", f"--policy.scheduler_decay_steps={steps}"]
+            cmd += [f"--steps={steps}", f"--scheduler.num_decay_steps={steps}"]  # resume reads the saved scheduler, not the policy preset
     else:
         steps = steps or 10000
         cmd = [

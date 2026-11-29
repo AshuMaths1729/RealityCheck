@@ -96,7 +96,7 @@ def _local_base() -> str:
 
 
 @app.function(gpu=os.environ.get("RC_GPU", "B200"), volumes={"/vol": VOL}, timeout=12 * 3600, cpu=16, memory=131072)
-def train(run_name: str = "pi05_v1", steps: int = 10000, batch_size: int = 32, resume: bool = False,
+def train(run_name: str = "pi05_v1", steps: int = 0, batch_size: int = 32, resume: bool = False,
           init: str = "lerobot/pi05_base", dataset_root: str = "", dataset_repo: str = DATASET,
           save_freq: int = 2500):
     if not dataset_root:
@@ -107,8 +107,12 @@ def train(run_name: str = "pi05_v1", steps: int = 10000, batch_size: int = 32, r
     if init == "lerobot/pi05_base":
         init = _local_base()
     if resume:
+        # --steps extends a finished run; the LR schedule is stretched to the new end. Without it the saved target stays.
         cmd = ["lerobot-train", f"--config_path={out}/checkpoints/last/pretrained_model/train_config.json", "--resume=true"]
+        if steps:
+            cmd += [f"--steps={steps}", f"--scheduler.num_decay_steps={steps}"]  # resume reads the saved scheduler, not the policy preset
     else:
+        steps = steps or 10000
         cmd = [
             "lerobot-train",
             f"--policy.path={init}",

@@ -20,7 +20,8 @@ def push(src: str, repo: str, private: bool = True):
     api.create_repo(repo, repo_type="dataset", private=private, exist_ok=True)
     if api.dataset_info(repo).private != private:  # create_repo leaves an existing repo's visibility unchanged
         raise SystemExit(f"{repo} exists with private={not private}; change its visibility on the Hub first")
-    api.upload_folder(repo_id=repo, repo_type="dataset", folder_path=f"/vol/{src}")
+    api.upload_folder(repo_id=repo, repo_type="dataset", folder_path=f"/vol/{src}",
+                      delete_patterns=["data/**", "videos/**", "meta/**"])  # drop shards a rebuild removed
     print(f"https://huggingface.co/datasets/{repo}", api.dataset_info(repo).sha)
 
 

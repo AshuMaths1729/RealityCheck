@@ -297,6 +297,7 @@ class Expert:
         self.lift(rot=self.top_down(0.0))
         if miss:
             self.wait(SETTLE_STEPS)
+            self.recover_from = len(self.record) if self.record is not None else self.steps
             raise Failed("missed the bore on purpose")
 
     def _bolt_in_hand(self, name):
@@ -341,7 +342,7 @@ class Expert:
         """miss > 0: stand the first bolt up to `miss` m beside its bore, then recover (see the module docstring)."""
         env = self.env
         self.record, self.max_steps, self.steps, self.res = record, max_steps, 0, None
-        self.rng, self.miss = np.random.default_rng(seed), miss
+        self.rng, self.miss, self.recover_from = np.random.default_rng(seed), miss, 0
         self.obs = env.reset(seed, options)
         self.tcp, self.rot = self.site()
         self.r0 = self.rot.copy()
@@ -403,7 +404,7 @@ if __name__ == "__main__":
     ex = Expert(env)
     ok = 0
     for seed in seeds:
-        res, steps = ex.run(seed, max_steps=1600 if args.miss else 1200, miss=args.miss)
+        res, steps = ex.run(seed, miss=args.miss)
         ev = env.last_eval
         ok += bool(res.success)
         stop = env.protective_stop

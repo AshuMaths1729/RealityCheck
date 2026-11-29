@@ -107,7 +107,9 @@ def train(run_name: str = "pi05_v1", steps: int = 10000, batch_size: int = 32, r
     if init == "lerobot/pi05_base":
         init = _local_base()
     if resume:
-        cmd = ["lerobot-train", f"--config_path={out}/checkpoints/last/pretrained_model/train_config.json", "--resume=true"]
+        # --steps extends a finished run; the LR schedule is stretched to the new end.
+        cmd = ["lerobot-train", f"--config_path={out}/checkpoints/last/pretrained_model/train_config.json", "--resume=true",
+               f"--steps={steps}", f"--policy.scheduler_decay_steps={steps}"]
     else:
         cmd = [
             "lerobot-train",

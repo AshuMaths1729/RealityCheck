@@ -174,6 +174,6 @@ def build(holdout_frac: float = 0.04, n_parts: int = 80, tray_episodes: int = 11
     out = ROOT / "datasets" / name
     shutil.rmtree(out, ignore_errors=True)
     shutil.copytree(tmp, out)
-    (RAW / "holdout.json").write_text(json.dumps(held))
+    (RAW / f"holdout_{name}.json").write_text(json.dumps(held))  # per dataset: a later build must not rewrite an earlier split
     print(f"{len(train)} episodes ({len(tray)} bolt_to_tray), {ds.meta.total_frames} frames")
     VOL.commit()

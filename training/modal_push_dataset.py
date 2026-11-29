@@ -3,6 +3,7 @@
     HF_TOKEN=... modal run training/modal_push_dataset.py --src datasets/rc_sim_expert_v2 --repo ashuMaths/rc-sim-expert-v2
 """
 import os
+from pathlib import Path
 
 import modal
 
@@ -16,6 +17,8 @@ app = modal.App("rc-push-dataset")
 def push(src: str, repo: str, private: bool = True):
     from huggingface_hub import HfApi
 
+    if not Path(f"/vol/{src}/meta/info.json").exists():
+        raise SystemExit(f"/vol/{src} is not a LeRobot dataset root (no meta/info.json)")
     api = HfApi()
     api.create_repo(repo, repo_type="dataset", private=private, exist_ok=True)
     if api.dataset_info(repo).private != private:  # create_repo leaves an existing repo's visibility unchanged

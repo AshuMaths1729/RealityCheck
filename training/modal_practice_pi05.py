@@ -46,8 +46,13 @@ def practice(hf_repo: str, revision: str = "main", seeds: str = "0-3", tasks: st
     policy_env = dict(os.environ, RC_WEIGHTS_DIR=snap, PYTHONPATH="/root/policy:/root/policy/rc_sdk")
     policy = subprocess.Popen([sys.executable, "-m", "rc_sdk", "--port", "8080"], cwd="/root/policy", env=policy_env)
     try:
+        # With a journal, keep full camera frames every 40 steps (the runner's default is none).
+        entry = (["-c", "import sys, dataclasses, rc_runner.practice as p; "
+                  "p.EpisodeSettings = dataclasses.dataclass(type('S', (p.EpisodeSettings,), "
+                  "{'__annotations__': {'journal_image_every': int}, 'journal_image_every': 40})); sys.exit(p.main())"]
+                 if journal else ["-m", "rc_runner.practice"])
         out = subprocess.run(
-            ["/root/bundle/runner/.venv/bin/python", "-m", "rc_runner.practice", "--engine", "http://127.0.0.1:8090",
+            ["/root/bundle/runner/.venv/bin/python", *entry, "--engine", "http://127.0.0.1:8090",
              "--policy", "http://127.0.0.1:8080", "--tasks", tasks, "--seeds", seeds, "--judged", "--ready-timeout", "1800",
              *(["--journal-dir", f"/vol/journals/{journal}"] if journal else [])],
             cwd="/root/bundle/runner", capture_output=True, text=True)

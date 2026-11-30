@@ -17,21 +17,27 @@ def make_env(task_id, public):
     return TabletopEnv(next(t for t in all_variants() if t.task_id == task_id))
 
 
+RECOVER = "@recover"  # task-id suffix: the expert misses the bore once on purpose, then recovers
+MISS = 0.03
+
+
 def gen_one(task_id, seed, public, out, views, gripper_scale):
     from fixture_expert import Expert
     from modal_gen_sim import _jpeg
 
-    if task_id not in _cache:
-        env = make_env(task_id, public)
-        _cache[task_id] = (env, Expert(env))
-    env, expert = _cache[task_id]
+    base = task_id.removesuffix(RECOVER)
+    recover = base != task_id
+    if base not in _cache:
+        env = make_env(base, public)
+        _cache[base] = (env, Expert(env))
+    env, expert = _cache[base]
     rec: list[dict] = []
-    res, steps = expert.run(seed, record=rec)
+    res, steps = expert.run(seed, record=rec, miss=MISS if recover else 0.0)
     ok = bool(res.success) and not env.protective_stop
     result = {"task": task_id, "seed": seed, "success": ok, "steps": steps, "error": expert.error,
               "stop": env.protective_stop}
     if ok:
-        rec = rec[:steps]
+        rec = rec[expert.recover_from:steps]  # recovery demos start at the bolt standing beside its bore
         ep = {
             "task": task_id,
             "seed": seed,

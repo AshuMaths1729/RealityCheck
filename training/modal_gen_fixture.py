@@ -4,6 +4,9 @@ demos, as one LeRobot dataset.
     modal run training/modal_gen_fixture.py::generate --public 600 --per-variant 40 --per-shard 20
     modal run training/modal_gen_fixture.py::build
 
+`--recover N` / `--recover-variants N` add `<task>@recover` demos for the public task / each bolt-into-bore
+variant: the expert stands the bolt beside its bore once, then picks it up again and inserts it.
+
 Same format as modal_gen_sim.py: three 640x360 views, 7-D state (gripper measured, 1.0 open) and absolute
 7-D joint-target actions (gripper command scaled to the dataset's 0.8 open).
 """
@@ -20,9 +23,7 @@ from modal_gen_sim import ENGINE, GRIPPER_SCALE, HERE, RAW as TRAY_RAW, VIEWS, V
 POLICY = Path(os.environ.get("RC_POLICY_DIR", HERE.parent.parent / "reality-check-policy"))
 ROOT = Path("/vol")
 RAW = ROOT / "sim_raw" / "fixture_v2"
-OUT = ROOT / "datasets" / "rc_sim_expert_v2"
-PARTS = ROOT / "datasets" / "rc_sim_expert_v2_parts"
-REPO_ID = "ashuMaths/rc-sim-expert-v2"  # local dataset id; not pushed
+DATASET = "rc_sim_expert_v2"  # /vol/datasets/<name>; also the local LeRobot repo id ashuMaths/<name with ->
 SEED0 = 200_000  # clear of the practice seeds and of the v1 demos
 PUBLIC = "bolt_and_nut_to_fixture"
 
@@ -48,6 +49,10 @@ app = modal.App("rc-sim-gen-v2")
 
 
 WORKERS = 4  # episodes in parallel per GPU
+
+
+def _repo_id(name):
+    return "ashuMaths/" + name.replace("_", "-")
 
 
 @app.function(image=sim_image, volumes={"/vol": VOL}, gpu=["L4", "A10G", "L40S", "T4"], cpu=2 * WORKERS, memory=8192 * WORKERS,
@@ -78,14 +83,21 @@ def variant_ids() -> list[str]:
 
 
 @app.local_entrypoint()
-def generate(public: int = 500, per_variant: int = 30, per_shard: int = 3, only: str = ""):
-    jobs = {PUBLIC: public, **{t: per_variant for t in variant_ids.remote()}}
+def generate(public: int = 500, per_variant: int = 30, per_shard: int = 3, only: str = "", recover: int = 0,
+             recover_variants: int = 0):
+    variants = variant_ids.remote()
+    jobs = {PUBLIC: public, **{t: per_variant for t in variants}}
+    # appended after the original tasks, so their seed blocks stay put
+    jobs[f"{PUBLIC}@recover"] = recover
+    jobs.update({f"{t}@recover": recover_variants for t in variants if t.startswith("var_bolt_")})
     blocks = {task_id: SEED0 + 10_000 * k for k, task_id in enumerate(jobs)}  # fixed per task, so reruns reuse demos
     if only:
         jobs = {k: v for k, v in jobs.items() if k in only.split(",")}
     shards = []
     for task_id, n in jobs.items():
         base = blocks[task_id]
+        if not n:
+            continue
         shards += [(task_id, list(range(base + i, base + min(i + per_shard, n)))) for i in range(0, n, per_shard)]
     stats: dict[str, list[int]] = {}
     for res in gen_shard.starmap(shards, return_exceptions=True):
@@ -102,7 +114,7 @@ def generate(public: int = 500, per_variant: int = 30, per_shard: int = 3, only:
 
 
 @app.function(image=lerobot_image, volumes={"/vol": VOL}, cpu=16, memory=65536, timeout=4 * 3600)
-def build_part(part: int, paths: list[str]):
+def build_part(part: int, paths: list[str], name: str = DATASET):
     import io
 
     import numpy as np
@@ -111,7 +123,7 @@ def build_part(part: int, paths: list[str]):
 
     VOL.reload()
     tmp = Path(f"/tmp/part_{part:03d}")
-    ds = LeRobotDataset.create(f"{REPO_ID}-part{part:03d}", fps=20, features=_features(), root=tmp,
+    ds = LeRobotDataset.create(f"{_repo_id(name)}-part{part:03d}", fps=20, features=_features(), root=tmp,
                                robot_type="ur12e_robotiq_2f140", image_writer_threads=16)
     for p in paths:
         ep = pickle.loads(Path(p).read_bytes())
@@ -123,7 +135,7 @@ def build_part(part: int, paths: list[str]):
             ds.add_frame(frame)
         ds.save_episode()
     ds.finalize()
-    dst = PARTS / tmp.name
+    dst = ROOT / "datasets" / f"{name}_parts" / tmp.name
     shutil.rmtree(dst, ignore_errors=True)
     shutil.copytree(tmp, dst)
     VOL.commit()
@@ -131,7 +143,8 @@ def build_part(part: int, paths: list[str]):
 
 
 @app.function(image=lerobot_image, volumes={"/vol": VOL}, cpu=16, memory=65536, timeout=8 * 3600)
-def build(holdout_frac: float = 0.04, n_parts: int = 80, tray_episodes: int = 1100, tray_repeat: int = 2):
+def build(holdout_frac: float = 0.04, n_parts: int = 80, tray_episodes: int = 1100, tray_repeat: int = 2,
+          name: str = DATASET):
     """New demos (minus a per-task holdout) plus `tray_episodes` v1 bolt_to_tray demos, each `tray_repeat` times
     (they are ~4x shorter than fixture demos, so this keeps bolt_to_tray at about a fifth of the frames)."""
     import random
@@ -151,14 +164,16 @@ def build(holdout_frac: float = 0.04, n_parts: int = 80, tray_episodes: int = 11
     train += tray * tray_repeat
     random.Random(0).shuffle(train)
     chunks = [train[i::n_parts] for i in range(n_parts)]
-    roots = [Path(r) for r in build_part.starmap(list(enumerate(chunks)))]
+    roots = [Path(r) for r in build_part.starmap([(i, c, name) for i, c in enumerate(chunks)])]
     VOL.reload()
     tmp = Path("/tmp/agg")
-    aggregate_datasets([f"{REPO_ID}-part{i:03d}" for i in range(n_parts)], REPO_ID, roots=roots, aggr_root=tmp)
-    ds = LeRobotDataset(REPO_ID, root=tmp)
+    repo_id = _repo_id(name)
+    aggregate_datasets([f"{repo_id}-part{i:03d}" for i in range(n_parts)], repo_id, roots=roots, aggr_root=tmp)
+    ds = LeRobotDataset(repo_id, root=tmp)
     recompute_stats(ds, relative_action=True, relative_exclude_joints=["gripper"], chunk_size=50, num_workers=8)
-    shutil.rmtree(OUT, ignore_errors=True)
-    shutil.copytree(tmp, OUT)
-    (RAW / "holdout.json").write_text(json.dumps(held))
+    out = ROOT / "datasets" / name
+    shutil.rmtree(out, ignore_errors=True)
+    shutil.copytree(tmp, out)
+    (RAW / f"holdout_{name}.json").write_text(json.dumps(held))  # per dataset: a later build must not rewrite an earlier split
     print(f"{len(train)} episodes ({len(tray)} bolt_to_tray), {ds.meta.total_frames} frames")
     VOL.commit()
